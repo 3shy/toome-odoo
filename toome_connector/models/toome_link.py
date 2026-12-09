@@ -81,7 +81,7 @@ class ToomeLink(models.AbstractModel):
         }
         return {
             'type': 'ir.actions.act_url',
-            'url': self.toome_url() + '/odoo/connect?' + urlencode(params),
+            'url': self.toome_url() + '/integrations/odoo/connect?' + urlencode(params),
             'target': 'self',
         }
 
