@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_toome" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.toome</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="Toome" string="Toome" name="toome_connector" groups="base.group_system">
+                    <block title="Toome connection" name="toome_connection">
+                        <setting string="Connect to Toome"
+                                 help="Toome sends each employee a daily WhatsApp report (attendance, tasks, approved time off). No API user or key is needed.">
+                            <div invisible="toome_connected">
+                                <div class="text-muted mb-2">Not connected.</div>
+                                <button name="action_toome_connect" type="object" string="Connect to Toome" class="btn-primary"/>
+                            </div>
+                            <div invisible="not toome_connected">
+                                <div class="text-success mb-1"><i class="fa fa-check"/> Connected</div>
+                                <div class="text-muted">Account: <field name="toome_account_name" readonly="1" class="d-inline"/></div>
+                                <div class="text-muted mb-2">Since: <field name="toome_connected_at" readonly="1" class="d-inline"/></div>
+                                <button name="action_toome_disconnect" type="object" string="Disconnect"
+                                        class="btn-secondary" confirm="Toome will stop receiving data from Odoo. Continue?"/>
+                            </div>
+                            <field name="toome_connected" invisible="1"/>
+                        </setting>
+                        <setting string="Toome address" help="Leave as is unless Toome support asks you to change it.">
+                            <field name="toome_url"/>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+</odoo>

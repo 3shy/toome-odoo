@@ -1,0 +1,92 @@
+"""HTTP endpoints.
+
+/toome/connected          browser lands here after approving on Toome (admin session)
+/toome/v1/register        Toome -> Odoo, once, with the one-time state + the new token
+/toome/v1/ping            token check + Odoo version / installed modules / counts
+/toome/v1/daily_report    one card's worth of data per employee for a given day
+/toome/v1/company/<id>/logo   company logo bytes (cached by Toome)
+
+Databases: public routes resolve the database by Odoo's dbfilter (or the only
+database). With several databases, run Odoo with a dbfilter per hostname.
+"""
+import base64
+import json
+import logging
+from datetime import date, datetime, timedelta
+
+from odoo import http
+from odoo.http import request
+from odoo.tools.mimetypes import guess_mimetype
+
+_logger = logging.getLogger(__name__)
+
+
+def _json(data, status=200):
+    return request.make_json_response(data, status=status)
+
+
+def _bearer():
+    header = request.httprequest.headers.get('Authorization', '')
+    return header[7:].strip() if header.lower().startswith('bearer ') else ''
+
+
+class ToomeController(http.Controller):
+
+    def _authorized(self):
+        return request.env['toome.link'].sudo().check_token(_bearer())
+
+    @http.route('/toome/connected', type='http', auth='user', methods=['GET'])
+    def connected(self, **kw):
+        return request.redirect('/odoo/settings#toome_connector')
+
+    @http.route('/toome/v1/register', type='http', auth='public', methods=['POST'], csrf=False, save_session=False)
+    def register(self, **kw):
+        try:
+            body = json.loads(request.httprequest.get_data() or b'{}')
+        except ValueError:
+            return _json({'ok': False, 'error': 'bad_json'}, 400)
+        link = request.env['toome.link'].sudo()
+        ok, error = link.register(body.get('state'), body.get('token'), body.get('account_name'))
+        if not ok:
+            _logger.warning('Toome register refused: %s', error)
+            return _json({'ok': False, 'error': error}, 403)
+        _logger.info('Toome connected (account: %s)', body.get('account_name'))
+        return _json({'ok': True, **link.info()})
+
+    @http.route('/toome/v1/ping', type='http', auth='public', methods=['GET'], csrf=False, save_session=False)
+    def ping(self, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        return _json({'ok': True, **request.env['toome.link'].sudo().info()})
+
+    @http.route('/toome/v1/daily_report', type='http', auth='public', methods=['GET'], csrf=False, save_session=False)
+    def daily_report(self, date=None, company_id=None, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        try:
+            day = datetime.strptime(date, '%Y-%m-%d').date() if date else _yesterday()
+        except ValueError:
+            return _json({'ok': False, 'error': 'bad_date'}, 400)
+        try:
+            cid = int(company_id) if company_id else None
+        except ValueError:
+            return _json({'ok': False, 'error': 'bad_company'}, 400)
+        data = request.env['toome.link'].sudo().daily_report(day, cid)
+        return _json({'ok': True, **data})
+
+    @http.route('/toome/v1/company/<int:company_id>/logo', type='http', auth='public', methods=['GET'], csrf=False, save_session=False)
+    def company_logo(self, company_id, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        company = request.env['res.company'].sudo().browse(company_id).exists()
+        if not company or not company.logo:
+            return _json({'ok': False, 'error': 'no_logo'}, 404)
+        raw = base64.b64decode(company.logo)
+        return request.make_response(raw, headers=[
+            ('Content-Type', guess_mimetype(raw, default='image/png')),
+            ('Cache-Control', 'no-store'),
+        ])
+
+
+def _yesterday():
+    return date.today() - timedelta(days=1)

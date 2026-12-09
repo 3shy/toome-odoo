@@ -1,0 +1,33 @@
+# Toome Connector for Odoo
+
+Connect Odoo to [Toome](https://toome.cloud) — AI customer service and WhatsApp automation.
+
+Branches follow Odoo series: `18.0` targets Odoo 18 (Community and Enterprise, self-hosted or Odoo.sh).
+Odoo Online (SaaS) does not allow installing third-party Python modules.
+
+## Features
+- **One-click connection** — Settings → Toome → *Connect to Toome*. No API user or API key to create by hand.
+- **Daily employee report on WhatsApp** — Toome sends each employee a card for the previous day:
+  company logo and name, job title, first check-in / last check-out, tasks of the day, approved time off.
+- Attendance, Time Off and Project are optional: when a module is not installed its part is simply empty.
+
+## Privacy and security
+- Toome receives a private token; Odoo stores only its SHA-256 hash. Disconnect anytime from Settings.
+- The token opens only the read-only `/toome/v1/*` endpoints, each returning a fixed list of fields
+  (employee name, job title, manager, mobile, attendance times, task names, approved time off, company logo).
+  Nothing is written to Odoo. Salaries, accounting and other data are never exposed.
+
+## Installation
+1. Copy `toome_connector` into your addons path and restart Odoo.
+2. Apps → Update Apps List → install **Toome Connector**.
+3. Settings → Toome → **Connect to Toome**, sign in to Toome and approve.
+
+## Endpoints (token required)
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/toome/v1/ping` | Odoo version, installed modules, companies, employee count |
+| GET | `/toome/v1/daily_report?date=YYYY-MM-DD[&company_id=N]` | one entry per employee |
+| GET | `/toome/v1/company/<id>/logo` | company logo |
+
+## License
+LGPL-3
