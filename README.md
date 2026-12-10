@@ -9,6 +9,8 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
 - **One-click connection** — Settings → Toome → *Connect to Toome*. No API user or API key to create by hand.
 - **Daily employee report on WhatsApp** — Toome sends each employee a card for the previous day:
   company logo and name, job title, first check-in / last check-out, tasks of the day, approved time off.
+- **Team summary for managers** — each manager (the employee's *Manager* field) can get one message a day
+  covering the whole team: who checked in and when, who did not, tasks, and who is on time off.
 - Attendance, Time Off and Project are optional: when a module is not installed its part is simply empty.
 
 ## Privacy and security
@@ -26,7 +28,7 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/toome/v1/ping` | Odoo version, installed modules, companies, employee count |
-| GET | `/toome/v1/daily_report?date=YYYY-MM-DD[&company_id=N]` | one entry per employee |
+| GET | `/toome/v1/daily_report?date=YYYY-MM-DD[&company_id=N]` | one entry per employee, plus their managers |
 | GET | `/toome/v1/company/<id>/logo` | company logo |
 
 ## License

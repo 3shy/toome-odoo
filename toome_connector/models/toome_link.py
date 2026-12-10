@@ -194,6 +194,15 @@ class ToomeLink(models.AbstractModel):
             ]):
                 leaves.setdefault(lv.employee_id.id, []).append(lv)
 
+        # Employees off on `day` (approved time off covering the day) — for the manager's team summary.
+        off = {}
+        if mods['hr_holidays'] and employees:
+            for lv in self.env['hr.leave'].sudo().search([
+                ('employee_id', 'in', employees.ids), ('state', '=', 'validate'),
+                ('request_date_from', '<=', day), ('request_date_to', '>=', day),
+            ]):
+                off.setdefault(lv.employee_id.id, lv)
+
         tasks = {}
         if mods['project'] and employees:
             user_ids = [u for u in employees.mapped('user_id').ids if u]
@@ -216,14 +225,24 @@ class ToomeLink(models.AbstractModel):
                 [a for a in attendance.get(e.id, []) if start <= a.check_in < end],
                 [lv for lv in leaves.get(e.id, []) if start <= lv.write_date < end],
                 [t for t in tasks.get(e.user_id.id, []) if self._task_on_day(t, start, end)] if e.user_id else [],
+                off.get(e.id),
             ))
 
-        companies = {e.company_id.id: e.company_id for e in employees}
+        # Managers of the listed employees (may sit in another company when a company filter is used).
+        managers = employees.mapped('parent_id')
+        companies = {e.company_id.id: e.company_id for e in employees | managers}
         return {
             'date': day.isoformat(),
             'modules': mods,
             'companies': [{'id': c.id, 'name': c.name, 'has_logo': bool(c.logo)} for c in companies.values()],
             'employees': out,
+            'managers': [{
+                'id': m.id,
+                'name': m.name,
+                'job_title': m.job_title or (m.job_id.name if m.job_id else None),
+                'company_id': m.company_id.id,
+                'mobile': m.mobile_phone or m.work_phone or None,
+            } for m in managers],
         }
 
     @staticmethod
@@ -234,7 +253,7 @@ class ToomeLink(models.AbstractModel):
         return False
 
     @api.model
-    def _employee_payload(self, e, tz, start, end, atts, lvs, tks):
+    def _employee_payload(self, e, tz, start, end, atts, lvs, tks, off=None):
         check_ins = [a.check_in for a in atts if a.check_in]
         check_outs = [a.check_out for a in atts if a.check_out]
         return {
@@ -242,6 +261,7 @@ class ToomeLink(models.AbstractModel):
             'name': e.name,
             'job_title': e.job_title or (e.job_id.name if e.job_id else None),
             'manager': e.parent_id.name if e.parent_id else None,
+            'manager_id': e.parent_id.id if e.parent_id else None,
             'department': e.department_id.name if e.department_id else None,
             'company_id': e.company_id.id,
             'mobile': e.mobile_phone or e.work_phone or None,
@@ -262,4 +282,9 @@ class ToomeLink(models.AbstractModel):
                 'to': lv.request_date_to.isoformat() if lv.request_date_to else None,
                 'days': lv.number_of_days,
             } for lv in lvs],
+            'on_leave': {
+                'type': off.holiday_status_id.name if off.holiday_status_id else None,
+                'from': off.request_date_from.isoformat() if off.request_date_from else None,
+                'to': off.request_date_to.isoformat() if off.request_date_to else None,
+            } if off else None,
         }

@@ -11,7 +11,7 @@ One-click connection between Odoo and Toome (toome.cloud).
   (employees, attendance, tasks, approved time off, company logo) — nothing else.
 * Used by Toome to send each employee a daily WhatsApp report for the previous day.
 """,
-    'version': '18.0.1.0.0',
+    'version': '18.0.1.1.0',
     'category': 'Productivity',
     'author': 'Toome',
     'website': 'https://toome.cloud',
