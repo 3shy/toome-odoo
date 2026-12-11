@@ -62,7 +62,7 @@ class ToomeAssistantWrite(models.AbstractModel):
         return value.strip()[:limit] if isinstance(value, str) else ''
 
     @staticmethod
-    def _ids(value):
+    def _int_ids(value):
         return [v for v in value if type(v) is int and v > 0] if isinstance(value, list) else []
 
     def _pick(self, field, query, records, names, label):
@@ -167,7 +167,7 @@ class ToomeAssistantWrite(models.AbstractModel):
 
     def _do_task_create(self, ex):
         Task = self._require('project.task', _('The Project app is not installed.'))
-        name, user_ids = self._text(ex.get('name'), 200), self._ids(ex.get('user_ids'))[:MAX_ASSIGNEES]
+        name, user_ids = self._text(ex.get('name'), 200), self._int_ids(ex.get('user_ids'))[:MAX_ASSIGNEES]
         if not name or not user_ids:
             raise UserError(_('The task needs a name and a person.'))
         vals = {'name': name, 'user_ids': [(6, 0, user_ids)]}
@@ -237,13 +237,13 @@ class ToomeAssistantWrite(models.AbstractModel):
 
     def _do_task_update(self, ex):
         Task = self._require('project.task', _('The Project app is not installed.'))
-        task = Task.browse(self._ids([ex.get('task_id')]))
+        task = Task.browse(self._int_ids([ex.get('task_id')]))
         if not task.exists():
             raise UserError(_('The task no longer exists.'))
         task.check_access('write')
         vals = {}
-        if self._ids(ex.get('user_ids')):
-            vals['user_ids'] = [(6, 0, self._ids(ex['user_ids']))]
+        if self._int_ids(ex.get('user_ids')):
+            vals['user_ids'] = [(6, 0, self._int_ids(ex['user_ids']))]
         if type(ex.get('stage_id')) is int:
             if ex['stage_id'] not in task.project_id.sudo().type_ids.ids:
                 raise UserError(_('This stage is not part of the project.'))
