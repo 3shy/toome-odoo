@@ -68,7 +68,7 @@ class TestToomeAssistant(TransactionCase):
     def test_leaves_and_tasks_need_a_team(self):
         ident = {'email': 'tm.plain@example.com'}
         if 'hr.leave' in self.env:
-            self.assertEqual(self._call('leaves_on', ident, {'scope': 'team'})['note'], 'no_team')
+            self.assertEqual(self._call('leaves_on', ident, {'scope': 'team'})['note'], 'not_leave_approver')
             self.assertEqual(self._call('leaves_pending', ident)['note'], 'not_leave_approver')
             self.assertTrue(self._call('leave_balance', ident)['ok'])
             self.assertEqual(self._call('leaves_on', ident, {'date_from': 'tomorrow'})['error'], 'invalid')
@@ -80,3 +80,18 @@ class TestToomeAssistant(TransactionCase):
             mine = self._call('tasks_list', ident, {'filter': 'overdue'})
             self.assertEqual([t['name'] for t in mine['tasks']], ['TM Late'])
             self.assertTrue(mine['tasks'][0]['overdue'])
+
+    def test_team_members_that_odoo_hides_are_reported(self):
+        """Time off the manager may not read is counted as hidden, never shown as "nobody is off"."""
+        ident = {'email': 'tm.plain@example.com'}
+        Emp = self.env['hr.employee']
+        hidden = Emp.create({'name': 'TM Hidden', 'parent_id': self.e_plain.id})
+        if 'leave_manager_id' in Emp._fields:
+            hidden.leave_manager_id = self.env.ref('base.user_admin')
+            approved = Emp.create({'name': 'TM Approved', 'parent_id': self.e_plain.id})
+            approved.leave_manager_id = self.plain
+            res = self._call('leaves_on', ident, {'scope': 'team'})
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['hidden'], 1)
+        if 'project.task' in self.env:
+            self.assertEqual(self._call('tasks_list', ident, {'scope': 'team'})['note'], 'team_no_users')

@@ -158,17 +158,22 @@ class ToomeAssistant(models.AbstractModel):
         return employees, None if employees else 'not_attendance_manager'
 
     def _leave_employees(self, scope):
-        """(employees, note). 'team' = whose time off this user approves, plus people below them (or all for an officer)."""
+        """(employees, hidden, note). 'team' = whose time off this user approves (or all for an officer).
+
+        Odoo silently hides other people's time off, so people below the user whose time off
+        they do not approve are counted in ``hidden`` instead of looking like "nobody is off".
+        """
         if scope == 'me':
-            return self._my_employee_required(), None
+            return self._my_employee_required(), 0, None
         Employee = self.env['hr.employee'].sudo()
         if self._has_any_group('hr_holidays.group_hr_holidays_user', 'hr_holidays.group_hr_holidays_manager'):
             employees = Employee.search([('company_id', 'in', self.env.companies.ids)], limit=MAX_ROWS)
-        else:
-            employees = self._subordinates()
-            if 'leave_manager_id' in Employee._fields:
-                employees |= Employee.search([('leave_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
-        return employees, None if employees else 'no_team'
+            return employees, 0, None if employees else 'no_team'
+        employees = Employee.browse()
+        if 'leave_manager_id' in Employee._fields:
+            employees = Employee.search([('leave_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
+        hidden = len(self._subordinates() - employees)
+        return employees, hidden, None if employees else 'not_leave_approver'
 
     @staticmethod
     def _parse_day(value, default):
@@ -298,14 +303,15 @@ class ToomeAssistant(models.AbstractModel):
         last = self._parse_day(args.get('date_to'), first + timedelta(days=6) if args.get('date_from') is None else first)
         if last < first or (last - first).days > MAX_DAYS:
             raise UserError(_('Choose a period of up to %s days.', MAX_DAYS))
-        employees, note = self._leave_employees(scope)
+        employees, hidden, note = self._leave_employees(scope)
         if note:
-            return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [], 'note': note}
+            return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [], 'hidden': hidden, 'note': note}
         leaves = self.env['hr.leave'].search([
             ('employee_id', 'in', employees.ids), ('state', 'in', ('confirm', 'validate1', 'validate')),
             ('request_date_from', '<=', last), ('request_date_to', '>=', first),
         ], order='request_date_from', limit=MAX_ROWS)
-        return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [self._leave_row(lv) for lv in leaves]}
+        return {'scope': scope, 'from': str(first), 'to': str(last), 'hidden': hidden,
+                'leaves': [self._leave_row(lv) for lv in leaves]}
 
     def _a_leave_balance(self, args):
         """My remaining days per time off type that needs an allocation."""
@@ -350,9 +356,10 @@ class ToomeAssistant(models.AbstractModel):
         if scope == 'me':
             users = self.env.user
         else:
-            users = self._subordinates().mapped('user_id')
+            team = self._subordinates()
+            users = team.mapped('user_id')
             if not users:
-                return {'scope': scope, 'filter': flt, 'tasks': [], 'total': 0, 'note': 'no_team'}
+                return {'scope': scope, 'filter': flt, 'tasks': [], 'total': 0, 'note': 'team_no_users' if team else 'no_team'}
         Task = self.env['project.task']
         domain = [('user_ids', 'in', users.ids)]
         if 'state' in Task._fields:
