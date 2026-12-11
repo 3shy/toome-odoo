@@ -21,6 +21,9 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 MAX_ROWS = 200
+MAX_TASKS = 50
+MAX_DAYS = 62
+CLOSED_TASK_STATES = ('1_done', '1_canceled')
 
 
 def _digits(value):
@@ -35,6 +38,11 @@ class ToomeAssistant(models.AbstractModel):
     ACTIONS = {
         'whoami': ('_a_whoami', 'read'),
         'attendance_today': ('_a_attendance_today', 'read'),
+        'attendance_period': ('_a_attendance_period', 'read'),
+        'leaves_on': ('_a_leaves_on', 'read'),
+        'leave_balance': ('_a_leave_balance', 'read'),
+        'leaves_pending': ('_a_leaves_pending', 'read'),
+        'tasks_list': ('_a_tasks_list', 'read'),
     }
 
     # ----------------------------------------------------------------- state
@@ -63,14 +71,14 @@ class ToomeAssistant(models.AbstractModel):
         phone = _digits(ident.get('phone'))
         if len(phone) < 8:
             return none
+        # Numbers are stored with any spacing ("+20 100 ..."), so compare digits in Python, not in SQL.
         tail = phone[-9:]
         found = Users.browse()
         if 'hr.employee' in self.env:
-            Employee = self.env['hr.employee'].sudo()
-            for emp in Employee.search([('user_id', '!=', False), '|', ('mobile_phone', 'like', tail[-7:]), ('work_phone', 'like', tail[-7:])]):
+            for emp in self.env['hr.employee'].sudo().search([('user_id', '!=', False), '|', ('mobile_phone', '!=', False), ('work_phone', '!=', False)]):
                 if any(_digits(p).endswith(tail) for p in (emp.mobile_phone, emp.work_phone) if p):
                     found |= emp.user_id
-        for user in Users.search([('share', '=', False), '|', ('partner_id.mobile', 'like', tail[-7:]), ('partner_id.phone', 'like', tail[-7:])]):
+        for user in Users.search([('share', '=', False)]):
             if any(_digits(p).endswith(tail) for p in (user.partner_id.mobile, user.partner_id.phone) if p):
                 found |= user
         found = found.filtered(lambda u: u.active and not u.share)
@@ -120,6 +128,65 @@ class ToomeAssistant(models.AbstractModel):
         """The asking person's own employee (any company they work in)."""
         return self.env.user.sudo().employee_ids[:1]
 
+    def _has_any_group(self, *xmlids):
+        return any(self.env.user.has_group(x) for x in xmlids if self.env.ref(x, raise_if_not_found=False))
+
+    def _my_employee_required(self):
+        emp = self._me()
+        if not emp:
+            raise UserError(_('Your user is not linked to an employee.'))
+        return emp
+
+    def _subordinates(self):
+        """Everyone below the asking person in the org chart."""
+        emp = self._me()
+        if not emp:
+            return emp
+        return self.env['hr.employee'].sudo().search([('id', 'child_of', emp.id), ('id', '!=', emp.id)], limit=MAX_ROWS)
+
+    def _attendance_employees(self, scope):
+        """(employees, note). 'team' = whose attendance this user manages in Odoo (or all for an officer)."""
+        if scope == 'me':
+            return self._my_employee_required(), None
+        Employee = self.env['hr.employee'].sudo()
+        if self._has_any_group('hr_attendance.group_hr_attendance_officer', 'hr_attendance.group_hr_attendance_manager'):
+            employees = Employee.search([('company_id', 'in', self.env.companies.ids)], limit=MAX_ROWS)
+        elif 'attendance_manager_id' in Employee._fields:
+            employees = Employee.search([('attendance_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
+        else:
+            employees = Employee.browse()
+        return employees, None if employees else 'not_attendance_manager'
+
+    def _leave_employees(self, scope):
+        """(employees, note). 'team' = whose time off this user approves, plus people below them (or all for an officer)."""
+        if scope == 'me':
+            return self._my_employee_required(), None
+        Employee = self.env['hr.employee'].sudo()
+        if self._has_any_group('hr_holidays.group_hr_holidays_user', 'hr_holidays.group_hr_holidays_manager'):
+            employees = Employee.search([('company_id', 'in', self.env.companies.ids)], limit=MAX_ROWS)
+        else:
+            employees = self._subordinates()
+            if 'leave_manager_id' in Employee._fields:
+                employees |= Employee.search([('leave_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
+        return employees, None if employees else 'no_team'
+
+    @staticmethod
+    def _parse_day(value, default):
+        try:
+            return datetime.strptime(value, '%Y-%m-%d').date() if value else default
+        except (TypeError, ValueError):
+            raise UserError(_('Dates must look like 2026-12-31.'))
+
+    def _leave_row(self, lv):
+        return {
+            'employee': lv.employee_id.sudo().name,
+            'type': lv.holiday_status_id.name,
+            'from': lv.request_date_from.isoformat() if lv.request_date_from else None,
+            'to': lv.request_date_to.isoformat() if lv.request_date_to else None,
+            'days': lv.number_of_days,
+            'state': lv.state,
+        }
+
     # ---------------------------------------------------------------- actions
     def _a_whoami(self, args):
         """Who Toome is talking to: name, job, company, and how many people report to them."""
@@ -153,33 +220,16 @@ class ToomeAssistant(models.AbstractModel):
         scope = 'team' if args.get('scope') == 'team' else 'me'
         tz = self._tz()
         start, end = self._day_range(tz, fields.Date.context_today(self))
-        Employee = self.env['hr.employee'].sudo()
-
-        if scope == 'me':
-            employees = self._me()
-            if not employees:
-                raise UserError(_('Your user is not linked to an employee.'))
-        else:
-            officer = any(
-                self.env.user.has_group(x) for x in (
-                    'hr_attendance.group_hr_attendance_officer', 'hr_attendance.group_hr_attendance_manager')
-                if self.env.ref(x, raise_if_not_found=False))
-            if officer:
-                employees = Employee.search([('company_id', 'in', self.env.companies.ids)], limit=MAX_ROWS)
-            elif 'attendance_manager_id' in Employee._fields:
-                employees = Employee.search([('attendance_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
-            else:
-                employees = Employee.browse()
-            if not employees:
-                return {'scope': scope, 'date': str(fields.Date.context_today(self)), 'employees': [],
-                        'counts': {'present': 0, 'absent': 0, 'on_leave': 0},
-                        'note': 'not_attendance_manager'}
+        employees, note = self._attendance_employees(scope)
+        if note:
+            return {'scope': scope, 'date': str(fields.Date.context_today(self)), 'employees': [],
+                    'counts': {'present': 0, 'absent': 0, 'on_leave': 0}, 'note': note}
 
         # read as the user: Odoo's rules decide; no model access at all raises AccessError
         atts = self.env['hr.attendance'].search(
             [('employee_id', 'in', employees.ids), ('check_in', '>=', start), ('check_in', '<', end)], order='check_in')
-        leaves = self.env['hr.leave'].browse()
-        if 'hr.leave' in self.env:
+        leaves = self.env['hr.leave'].browse() if 'hr.leave' in self.env else None
+        if leaves is not None:
             try:
                 leaves = self.env['hr.leave'].search([
                     ('employee_id', 'in', employees.ids), ('state', '=', 'validate'),
@@ -190,7 +240,7 @@ class ToomeAssistant(models.AbstractModel):
         rows, counts = [], {'present': 0, 'absent': 0, 'on_leave': 0}
         for emp in employees:
             mine = atts.filtered(lambda a: a.employee_id == emp)
-            leave = leaves.filtered(lambda l: l.employee_id == emp)[:1]
+            leave = leaves.filtered(lambda l: l.employee_id == emp)[:1] if leaves is not None else None
             if mine:
                 status = 'present'
             elif leave:
@@ -211,3 +261,119 @@ class ToomeAssistant(models.AbstractModel):
         order = {'absent': 0, 'on_leave': 1, 'present': 2}
         rows.sort(key=lambda r: (order[r['status']], r['name'] or ''))
         return {'scope': scope, 'date': str(fields.Date.context_today(self)), 'employees': rows, 'counts': counts}
+
+    def _a_attendance_period(self, args):
+        """Days present and worked hours per employee: 'week' (last 7 days) or 'month' (this month so far)."""
+        if 'hr.attendance' not in self.env:
+            raise UserError(_('The Attendances app is not installed.'))
+        scope = 'team' if args.get('scope') == 'team' else 'me'
+        tz = self._tz()
+        today = fields.Date.context_today(self)
+        first = today.replace(day=1) if args.get('period') == 'month' else today - timedelta(days=6)
+        employees, note = self._attendance_employees(scope)
+        if note:
+            return {'scope': scope, 'from': str(first), 'to': str(today), 'employees': [], 'note': note}
+        start, _end = self._day_range(tz, first)
+        _start, end = self._day_range(tz, today)
+        atts = self.env['hr.attendance'].search(
+            [('employee_id', 'in', employees.ids), ('check_in', '>=', start), ('check_in', '<', end)], order='check_in')
+        rows = []
+        for emp in employees:
+            mine = atts.filtered(lambda a: a.employee_id == emp)
+            rows.append({
+                'name': emp.name,
+                'days': len({pytz.utc.localize(a.check_in).astimezone(tz).date() for a in mine}),
+                'hours': round(sum(mine.mapped('worked_hours')), 1),
+            })
+        rows.sort(key=lambda r: (-r['hours'], r['name'] or ''))
+        return {'scope': scope, 'from': str(first), 'to': str(today), 'employees': rows}
+
+    def _a_leaves_on(self, args):
+        """Approved and waiting time off that overlaps a date range (default: today + 6 days)."""
+        if 'hr.leave' not in self.env:
+            raise UserError(_('The Time Off app is not installed.'))
+        scope = 'team' if args.get('scope') == 'team' else 'me'
+        today = fields.Date.context_today(self)
+        first = self._parse_day(args.get('date_from'), today)
+        last = self._parse_day(args.get('date_to'), first + timedelta(days=6) if args.get('date_from') is None else first)
+        if last < first or (last - first).days > MAX_DAYS:
+            raise UserError(_('Choose a period of up to %s days.', MAX_DAYS))
+        employees, note = self._leave_employees(scope)
+        if note:
+            return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [], 'note': note}
+        leaves = self.env['hr.leave'].search([
+            ('employee_id', 'in', employees.ids), ('state', 'in', ('confirm', 'validate1', 'validate')),
+            ('request_date_from', '<=', last), ('request_date_to', '>=', first),
+        ], order='request_date_from', limit=MAX_ROWS)
+        return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [self._leave_row(lv) for lv in leaves]}
+
+    def _a_leave_balance(self, args):
+        """My remaining days per time off type that needs an allocation."""
+        if 'hr.leave.allocation' not in self.env:
+            raise UserError(_('The Time Off app is not installed.'))
+        emp = self._my_employee_required()
+        today = fields.Date.context_today(self)
+        allocations = self.env['hr.leave.allocation'].search([
+            ('employee_id', '=', emp.id), ('state', '=', 'validate'),
+            '|', ('date_to', '=', False), ('date_to', '>=', today)])
+        types = {}
+        for al in allocations:
+            row = types.setdefault(al.holiday_status_id.name, {'allocated': 0.0, 'taken': 0.0})
+            row['allocated'] += al.number_of_days
+            row['taken'] += al.leaves_taken if 'leaves_taken' in al._fields else 0.0
+        return {'types': [{'type': k, 'allocated': round(v['allocated'], 2), 'taken': round(v['taken'], 2),
+                           'left': round(v['allocated'] - v['taken'], 2)} for k, v in types.items()]}
+
+    def _a_leaves_pending(self, args):
+        """Time off requests waiting for this person's approval."""
+        if 'hr.leave' not in self.env:
+            raise UserError(_('The Time Off app is not installed.'))
+        Employee = self.env['hr.employee'].sudo()
+        domain = [('state', 'in', ('confirm', 'validate1'))]
+        if self._has_any_group('hr_holidays.group_hr_holidays_user', 'hr_holidays.group_hr_holidays_manager'):
+            domain.append(('employee_company_id', 'in', self.env.companies.ids) if 'employee_company_id' in self.env['hr.leave']._fields
+                          else ('employee_id.company_id', 'in', self.env.companies.ids))
+        else:
+            mine = Employee.search([('leave_manager_id', '=', self.env.uid)]) if 'leave_manager_id' in Employee._fields else Employee.browse()
+            if not mine:
+                return {'leaves': [], 'note': 'not_leave_approver'}
+            domain.append(('employee_id', 'in', mine.ids))
+        leaves = self.env['hr.leave'].search(domain, order='request_date_from', limit=MAX_TASKS)
+        return {'leaves': [dict(self._leave_row(lv), id=lv.id) for lv in leaves]}
+
+    def _a_tasks_list(self, args):
+        """My open tasks, or my team's ('team' = people below me). filter: open | overdue | today."""
+        if 'project.task' not in self.env:
+            raise UserError(_('The Project app is not installed.'))
+        scope = 'team' if args.get('scope') == 'team' else 'me'
+        flt = args.get('filter') if args.get('filter') in ('open', 'overdue', 'today') else 'open'
+        if scope == 'me':
+            users = self.env.user
+        else:
+            users = self._subordinates().mapped('user_id')
+            if not users:
+                return {'scope': scope, 'filter': flt, 'tasks': [], 'total': 0, 'note': 'no_team'}
+        Task = self.env['project.task']
+        domain = [('user_ids', 'in', users.ids)]
+        if 'state' in Task._fields:
+            domain.append(('state', 'not in', CLOSED_TASK_STATES))
+        else:
+            domain.append(('stage_id.fold', '=', False))
+        tz = self._tz()
+        now = fields.Datetime.now()
+        if flt == 'overdue':
+            domain.append(('date_deadline', '<', now))
+        elif flt == 'today':
+            start, end = self._day_range(tz, fields.Date.context_today(self))
+            domain += [('date_deadline', '>=', start), ('date_deadline', '<', end)]
+        total = Task.search_count(domain)
+        tasks = Task.search(domain, order='date_deadline asc, priority desc, id desc', limit=MAX_TASKS)
+        return {'scope': scope, 'filter': flt, 'total': total, 'tasks': [{
+            'id': t.id,
+            'name': t.name,
+            'project': t.project_id.sudo().name or '',
+            'stage': t.stage_id.name or '',
+            'assignees': t.user_ids.sudo().mapped('name'),
+            'deadline': pytz.utc.localize(t.date_deadline).astimezone(tz).strftime('%Y-%m-%d %H:%M') if t.date_deadline else None,
+            'overdue': bool(t.date_deadline and t.date_deadline < now),
+        } for t in tasks]}
