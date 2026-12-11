@@ -5,6 +5,7 @@
 /toome/v1/ping            token check + Odoo version / installed modules / counts
 /toome/v1/daily_report    one card's worth of data per employee for a given day
 /toome/v1/company/<id>/logo   company logo bytes (cached by Toome)
+/toome/v1/x/<action>      assistant: one action from a fixed list, run as the asking person's Odoo user
 
 Databases: public routes resolve the database by Odoo's dbfilter (or the only
 database). With several databases, run Odoo with a dbfilter per hostname.
@@ -86,6 +87,26 @@ class ToomeController(http.Controller):
             ('Content-Type', guess_mimetype(raw, default='image/png')),
             ('Cache-Control', 'no-store'),
         ])
+
+    @http.route('/toome/v1/x/<string:action>', type='http', auth='public', methods=['POST'], csrf=False, save_session=False)
+    def assistant_action(self, action, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        try:
+            body = json.loads(request.httprequest.get_data() or b'{}')
+        except ValueError:
+            return _json({'ok': False, 'error': 'bad_json'}, 400)
+        if not isinstance(body, dict):
+            return _json({'ok': False, 'error': 'bad_json'}, 400)
+        ident = body.get('as') if isinstance(body.get('as'), dict) else {}
+        # a raw user id is only trusted from an Odoo session, never from Toome
+        ident = {k: v for k, v in ident.items() if k in ('email', 'phone') and isinstance(v, str)}
+        res = request.env['toome.assistant'].sudo().run(action, ident, body.get('args'))
+        if res.get('ok'):
+            return _json(res)
+        status = {'unknown_action': 404, 'unknown_user': 404, 'forbidden': 403, 'assistant_disabled': 423}.get(res.get('error'), 400)
+        _logger.info('Toome assistant action %s refused: %s', action, res.get('error'))
+        return _json(res, status)
 
 
 def _yesterday():

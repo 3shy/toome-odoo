@@ -23,6 +23,10 @@
                             </div>
                             <field name="toome_connected" invisible="1"/>
                         </setting>
+                        <setting string="Toome assistant"
+                                 help="Lets people ask Toome for Odoo reports and actions. Every action runs with the person's own Odoo access rights. Tick to stop it right away.">
+                            <field name="toome_assistant_disabled"/>
+                        </setting>
                         <setting string="Toome address" help="Leave as is unless Toome support asks you to change it.">
                             <field name="toome_url"/>
                         </setting>

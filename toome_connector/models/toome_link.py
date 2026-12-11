@@ -141,6 +141,10 @@ class ToomeLink(models.AbstractModel):
             'modules': self.installed(),
             'companies': [{'id': c.id, 'name': c.name, 'has_logo': bool(c.logo)} for c in companies],
             'employees': self.env['hr.employee'].sudo().search_count([]),
+            'assistant': {
+                'enabled': self.env['toome.assistant'].enabled(),
+                'actions': self.env['toome.assistant'].catalog(),
+            },
         }
 
     # ------------------------------------------------------------ daily report

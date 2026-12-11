@@ -11,7 +11,7 @@ One-click connection between Odoo and Toome (toome.cloud).
 * No API user or key: press "Connect to Toome" in Settings. Toome reads only the fields
   this module exposes (employees, attendance, tasks, approved time off, company logo).
 """,
-    'version': '18.0.1.1.3',
+    'version': '18.0.1.2.0',
     'category': 'Human Resources',
     'author': 'Toome',
     'website': 'https://toome.cloud',

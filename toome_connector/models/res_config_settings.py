@@ -9,6 +9,10 @@ class ResConfigSettings(models.TransientModel):
         config_parameter='toome_connector.toome_url',
         default='https://toome.cloud',
     )
+    toome_assistant_disabled = fields.Boolean(
+        string='Pause the Toome assistant',
+        config_parameter='toome_connector.assistant_disabled',
+    )
     # Read-only status. Filled in get_values() (called by default_get when the
     # settings page opens), so the page always shows the stored link state.
     toome_connected = fields.Boolean(readonly=True)
