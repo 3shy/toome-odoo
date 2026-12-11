@@ -30,6 +30,14 @@ def _digits(value):
     return re.sub(r'\D', '', value or '')
 
 
+class Need(Exception):
+    """A write action cannot be planned yet: Toome must ask the person (which Ahmed? which project?)."""
+
+    def __init__(self, field, reason, query=None, options=None, total=0):
+        super().__init__(field, reason)
+        self.payload = {'field': field, 'reason': reason, 'query': query, 'options': options or [], 'total': total}
+
+
 class ToomeAssistant(models.AbstractModel):
     _name = 'toome.assistant'
     _description = 'Toome assistant actions'
@@ -100,7 +108,17 @@ class ToomeAssistant(models.AbstractModel):
         env = self.env(user=user.id, su=False, context=dict(
             self.env.context, allowed_company_ids=user.company_ids.ids, lang=user.lang or 'en_US', tz=user.tz))
         try:
-            data = getattr(self.with_env(env), spec[0])(args if isinstance(args, dict) else {})
+            person, args = self.with_env(env), args if isinstance(args, dict) else {}
+            if spec[1] == 'write' and isinstance(args.get('exec'), dict):
+                # the savepoint undoes everything when Odoo refuses halfway (errors are answered, not raised)
+                with env.cr.savepoint():
+                    data = getattr(person, '_do_' + action)(args['exec'])
+            else:
+                data = getattr(person, spec[0])(args)
+                if spec[1] == 'write':
+                    data['preview'] = True
+        except Need as need:
+            return {'ok': True, 'kind': spec[1], 'user': user.name, 'preview': True, 'need': need.payload}
         except AccessError:
             return {'ok': False, 'error': 'forbidden', 'user': user.name}
         except (UserError, ValidationError) as e:
@@ -332,20 +350,24 @@ class ToomeAssistant(models.AbstractModel):
 
     def _a_leaves_pending(self, args):
         """Time off requests waiting for this person's approval."""
+        leaves, note = self._pending_leaves()
+        return {'leaves': [dict(self._leave_row(lv), id=lv.id) for lv in leaves], **({'note': note} if note else {})}
+
+    def _pending_leaves(self):
+        """(requests waiting for this person's approval, note)."""
         if 'hr.leave' not in self.env:
             raise UserError(_('The Time Off app is not installed.'))
+        Leave = self.env['hr.leave']
         Employee = self.env['hr.employee'].sudo()
         domain = [('state', 'in', ('confirm', 'validate1'))]
         if self._has_any_group('hr_holidays.group_hr_holidays_user', 'hr_holidays.group_hr_holidays_manager'):
-            domain.append(('employee_company_id', 'in', self.env.companies.ids) if 'employee_company_id' in self.env['hr.leave']._fields
-                          else ('employee_id.company_id', 'in', self.env.companies.ids))
+            domain.append(('employee_id.company_id', 'in', self.env.companies.ids))
         else:
-            mine = Employee.search([('leave_manager_id', '=', self.env.uid)]) if 'leave_manager_id' in Employee._fields else Employee.browse()
+            mine = Employee.search([('leave_manager_id', '=', self.env.uid)]) if 'leave_manager_id' in Employee._fields else Employee
             if not mine:
-                return {'leaves': [], 'note': 'not_leave_approver'}
+                return Leave.browse(), 'not_leave_approver'
             domain.append(('employee_id', 'in', mine.ids))
-        leaves = self.env['hr.leave'].search(domain, order='request_date_from', limit=MAX_TASKS)
-        return {'leaves': [dict(self._leave_row(lv), id=lv.id) for lv in leaves]}
+        return Leave.search(domain, order='request_date_from', limit=MAX_TASKS), None
 
     def _a_tasks_list(self, args):
         """My open tasks, or my team's ('team' = people below me). filter: open | overdue | today."""

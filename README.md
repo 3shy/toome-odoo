@@ -15,9 +15,11 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
 
 ## Privacy and security
 - Toome receives a private token; Odoo stores only its SHA-256 hash. Disconnect anytime from Settings.
-- The token opens only the read-only `/toome/v1/*` endpoints, each returning a fixed list of fields
+- For reports, the token opens only the read-only `/toome/v1/*` endpoints, each returning a fixed list of fields
   (employee name, job title, manager, mobile, attendance times, task names, approved time off, company logo).
   Nothing is written to Odoo. Salaries, accounting and other data are never exposed.
+- The Toome assistant uses `/toome/v1/x/<action>`: a fixed list of actions, run as the asking person's own Odoo user and rights.
+  Changes need that person's confirmation, touch one record at a time and never delete. An administrator can pause it in Settings.
 
 ## Installation
 1. Copy `toome_connector` into your addons path and restart Odoo.

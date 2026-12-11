@@ -10,8 +10,11 @@ One-click connection between Odoo and Toome (toome.cloud).
 * Every manager gets a team summary; the general manager can get the whole company.
 * No API user or key: press "Connect to Toome" in Settings. Toome reads only the fields
   this module exposes (employees, attendance, tasks, approved time off, company logo).
+* Toome assistant: ask about attendance, time off and tasks, or create and assign a task, request
+  time off and approve it. It acts as your own Odoo user with your own rights, changes one record
+  at a time, only after you confirm, and never deletes. An administrator can pause it in Settings.
 """,
-    'version': '18.0.1.3.0',
+    'version': '18.0.1.4.0',
     'category': 'Human Resources',
     'author': 'Toome',
     'website': 'https://toome.cloud',

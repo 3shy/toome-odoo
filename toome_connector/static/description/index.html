@@ -51,7 +51,9 @@
         <h3 style="color:#0B1F1D;text-align:center;margin:28px 0 14px;">Privacy and security</h3>
         <ul style="color:#33504C;font-size:15px;line-height:1.8;">
             <li>No Odoo user or API key is created. Toome receives a private token; Odoo keeps only its SHA-256 hash.</li>
-            <li>The token opens read-only endpoints that return a fixed list of fields, such as employee name, job, department, manager, mobile, attendance times, tasks, approved time off and the company logo.</li>
+            <li>For reports, the token opens read-only endpoints that return a fixed list of fields, such as employee name, job, department, manager, mobile, attendance times, tasks, approved time off and the company logo.</li>
+            <li>The Toome assistant uses a fixed list of actions (attendance, time off, tasks). Each one runs as the asking person's own Odoo user with their own access rights. Changes need that person's confirmation, touch one record at a time, leave a line in the record's history, and never delete anything.</li>
+            <li>An administrator can pause the assistant at any time in Settings. Daily reports keep working.</li>
             <li>Salaries, costs, private addresses and any other data are never sent.</li>
             <li>Only an Odoo administrator can connect. Press <b>Disconnect</b> in Odoo settings at any time: the stored token is deleted and Toome can no longer read anything.</li>
             <li>Attendance, Time Off and Project are optional: the report uses whichever of them is installed.</li>
