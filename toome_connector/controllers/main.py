@@ -5,6 +5,7 @@
 /toome/v1/ping            token check + Odoo version / installed modules / counts
 /toome/v1/daily_report    one card's worth of data per employee for a given day
 /toome/v1/company/<id>/logo   company logo bytes (cached by Toome)
+/toome/v1/task_events     waiting task messages (assigned / due / done / comment); Toome confirms what it took
 /toome/v1/x/<action>      assistant: one action from a fixed list, run as the asking person's Odoo user
 
 Databases: public routes resolve the database by Odoo's dbfilter (or the only
@@ -87,6 +88,20 @@ class ToomeController(http.Controller):
             ('Content-Type', guess_mimetype(raw, default='image/png')),
             ('Cache-Control', 'no-store'),
         ])
+
+    @http.route('/toome/v1/task_events', type='http', auth='public', methods=['POST'], csrf=False, save_session=False)
+    def task_events(self, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        try:
+            body = json.loads(request.httprequest.get_data() or b'{}')
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return _json({'ok': False, 'error': 'bad_json'}, 400)
+        kinds = [k for k in body.get('kinds') or [] if isinstance(k, str)]
+        ack = [i for i in body.get('ack') or [] if type(i) is int][:500]
+        return _json({'ok': True, **request.env['toome.event'].sudo().collect(kinds, ack)})
 
     @http.route('/toome/v1/x/<string:action>', type='http', auth='public', methods=['POST'], csrf=False, save_session=False)
     def assistant_action(self, action, **kw):

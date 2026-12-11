@@ -11,6 +11,8 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
   company logo and name, job title, first check-in / last check-out, tasks of the day, approved time off.
 - **Team summary for managers** — each manager (the employee's *Manager* field) can get one message a day
   covering the whole team: who checked in and when, who did not, tasks, and who is on time off.
+- **Task messages on WhatsApp** (optional) — a task was assigned to you, is due tomorrow, was completed or got a comment.
+  Each kind is switched on separately in Toome, and nobody is messaged about their own action.
 - Attendance, Time Off and Project are optional: when a module is not installed its part is simply empty.
 
 ## Privacy and security
@@ -18,6 +20,8 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
 - For reports, the token opens only the read-only `/toome/v1/*` endpoints, each returning a fixed list of fields
   (employee name, job title, manager, mobile, attendance times, task names, approved time off, company logo).
   Reports write nothing to Odoo. Salaries, accounting and other data are never exposed.
+- Task messages are recorded in Odoo only while the account has them switched on in Toome. Toome receives the person's name
+  and mobile, who did it, the task name, project, deadline and the first 150 characters of a comment. Records are deleted after 90 days.
 - The Toome assistant uses `/toome/v1/x/<action>`: a fixed list of actions, run as the asking person's own Odoo user and rights.
   Changes need that person's confirmation, touch one record at a time and never delete. An administrator can pause it in Settings.
 
@@ -32,6 +36,7 @@ Odoo Online (SaaS) does not allow installing third-party Python modules.
 | GET | `/toome/v1/ping` | Odoo version, installed modules, companies, employee count |
 | GET | `/toome/v1/daily_report?date=YYYY-MM-DD[&company_id=N]` | one entry per employee, plus their managers |
 | GET | `/toome/v1/company/<id>/logo` | company logo |
+| POST | `/toome/v1/task_events` | waiting task messages; Toome confirms the ones it took |
 
 ## License
 LGPL-3

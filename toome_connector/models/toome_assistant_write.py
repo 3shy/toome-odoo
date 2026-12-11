@@ -256,7 +256,8 @@ class ToomeAssistantWrite(models.AbstractModel):
             # after the stage: Odoo resets the state when the stage changes
             task.write({'state': '1_done'})
         if self._text(ex.get('note'), 2000):
-            task.message_post(body=self._text(ex['note'], 2000))
+            # 'comment' + the default internal note: colleagues see it, customers do not
+            task.message_post(body=self._text(ex['note'], 2000), message_type='comment')
         if ex.get('follow_up_on'):
             task.activity_schedule('mail.mail_activity_data_todo', date_deadline=self._parse_day(ex['follow_up_on'], None),
                                    summary=task.name, user_id=self.env.uid)

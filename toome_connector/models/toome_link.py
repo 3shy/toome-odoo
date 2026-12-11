@@ -115,7 +115,7 @@ class ToomeLink(models.AbstractModel):
     def disconnect(self):
         if not self.env.user.has_group('base.group_system'):
             raise AccessError(_('Only an administrator can disconnect Toome.'))
-        for key in ('token_hash', 'account_name', 'connected_at', 'pending_state', 'pending_until'):
+        for key in ('token_hash', 'account_name', 'connected_at', 'pending_state', 'pending_until', 'events_until', 'events_kinds'):
             self._set(key, False)
         return True
 
@@ -141,6 +141,7 @@ class ToomeLink(models.AbstractModel):
             'modules': self.installed(),
             'companies': [{'id': c.id, 'name': c.name, 'has_logo': bool(c.logo)} for c in companies],
             'employees': self.env['hr.employee'].sudo().search_count([]),
+            'features': ['task_events'],
             'assistant': {
                 'enabled': self.env['toome.assistant'].enabled(),
                 'actions': self.env['toome.assistant'].catalog(),
