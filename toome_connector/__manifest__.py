@@ -1,21 +1,22 @@
 {
-    'name': 'Toome Connector',
-    'summary': 'Connect Odoo to Toome: daily WhatsApp reports for employees (attendance, tasks, time off).',
+    'name': 'Toome for Odoo: WhatsApp Daily Reports',
+    'summary': 'Daily WhatsApp reports for every employee and manager (attendance, tasks, approved time off) via Toome. One-click connect, no API keys.',
     'description': """
-Toome Connector
-===============
+Toome for Odoo
+==============
 One-click connection between Odoo and Toome (toome.cloud).
 
-* No API user or key to create by hand: press "Connect to Toome" in Settings.
-* Toome gets a private token that can read only the fields this module exposes
-  (employees, attendance, tasks, approved time off, company logo) — nothing else.
-* Used by Toome to send each employee a daily WhatsApp report for the previous day.
+* Every employee gets a daily WhatsApp card: check-in, check-out, tasks, approved time off.
+* Every manager gets a team summary; the general manager can get the whole company.
+* No API user or key: press "Connect to Toome" in Settings. Toome reads only the fields
+  this module exposes (employees, attendance, tasks, approved time off, company logo).
 """,
-    'version': '18.0.1.1.1',
-    'category': 'Productivity',
+    'version': '18.0.1.1.2',
+    'category': 'Human Resources',
     'author': 'Toome',
     'website': 'https://toome.cloud',
     'license': 'LGPL-3',
+    'images': ['static/description/banner.png'],
     # hr only: attendance / time off / project are read when installed, never required.
     'depends': ['base_setup', 'hr'],
     'data': [
