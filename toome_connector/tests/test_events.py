@@ -26,7 +26,9 @@ class TestToomeEvents(TransactionCase):
             return cls.env['res.users'].with_context(no_reset_password=True).create(
                 {'name': 'TME ' + name, 'login': login, 'email': login, 'tz': tz, 'groups_id': groups})
         cls.boss, cls.ali, cls.mona = user('Boss'), user('Ali'), user('Mona')
-        cls.env['hr.employee'].create({'name': 'TME Ali Emp', 'user_id': cls.ali.id, 'mobile_phone': '+20 100 000 0001'})
+        # work_email too: the employee and the user share one contact, and a user without an e-mail cannot post
+        cls.env['hr.employee'].create({'name': 'TME Ali Emp', 'user_id': cls.ali.id, 'work_email': cls.ali.email,
+                                       'mobile_phone': '+20 100 000 0001'})
         cls.project = cls.env['project.project'].create({'name': 'TME Sales', 'privacy_visibility': 'employees'})
         cls.link = cls.env['toome.link'].sudo()
         cls.link._set('token_hash', 'test')
