@@ -6,8 +6,11 @@ Toome for Odoo
 ==============
 One-click connection between Odoo and Toome (toome.cloud).
 
-* Every employee gets a daily WhatsApp card: check-in, check-out, tasks, approved time off.
-* Every manager gets a team summary; the general manager can get the whole company.
+* Every employee gets a daily WhatsApp card: check-in, check-out, newly assigned, open and overdue
+  tasks, approved time off.
+* Every manager gets a team summary, grouped by company when the team works in several; the general
+  manager can get the whole company.
+* Reports on request: a manager asks for any day of their own team, an administrator for all staff.
 * No API user or key: press "Connect to Toome" in Settings. Toome reads only the fields
   this module exposes (employees, attendance, tasks, approved time off, company logo).
 * Task messages (optional): a person gets a WhatsApp message when a task is assigned to them, is due
@@ -16,7 +19,7 @@ One-click connection between Odoo and Toome (toome.cloud).
   time off and approve it. It acts as your own Odoo user with your own rights, changes one record
   at a time, only after you confirm, and never deletes. An administrator can pause it in Settings.
 """,
-    'version': '18.0.1.5.0',
+    'version': '18.0.1.6.0',
     'category': 'Human Resources',
     'author': 'Toome',
     'website': 'https://toome.cloud',

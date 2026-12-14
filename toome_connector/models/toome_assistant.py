@@ -7,6 +7,11 @@ Rules (kept on purpose, see SECURITY below)
 * Every action runs as the real Odoo user of the person asking (``with_user``,
   never ``sudo`` for the data it returns or changes), so Odoo's own access
   rights and record rules decide what that person may see or do.
+* One exception, for people in charge: the manager set on an employee in Odoo (at any
+  level) sees that employee's attendance, approved time off and project tasks in the
+  day report and the attendance lists, exactly what Toome's daily team summary already
+  sends them. HR managers and administrators see every employee of their companies.
+  These lists are read with ``sudo`` but only for the employees found this way.
 * The person is identified by e-mail (Toome account) or mobile number (a manager
   on WhatsApp). Toome can never pass a raw user id: that is only accepted from an
   Odoo session (the in-Odoo widget, later).
@@ -51,6 +56,7 @@ class ToomeAssistant(models.AbstractModel):
         'leave_balance': ('_a_leave_balance', 'read'),
         'leaves_pending': ('_a_leaves_pending', 'read'),
         'tasks_list': ('_a_tasks_list', 'read'),
+        'day_report': ('_a_day_report', 'read'),
     }
 
     # ----------------------------------------------------------------- state
@@ -156,23 +162,48 @@ class ToomeAssistant(models.AbstractModel):
         return emp
 
     def _subordinates(self):
-        """Everyone below the asking person in the org chart."""
-        emp = self._me()
-        if not emp:
-            return emp
-        return self.env['hr.employee'].sudo().search([('id', 'child_of', emp.id), ('id', '!=', emp.id)], limit=MAX_ROWS)
+        """Everyone below the asking person in the org chart (in any company)."""
+        mine = self.env.user.sudo().employee_ids
+        if not mine:
+            return mine
+        return self.env['hr.employee'].sudo().search([('id', 'child_of', mine.ids), ('id', 'not in', mine.ids)], limit=MAX_ROWS)
+
+    def _sees_all_staff(self):
+        """HR managers and administrators: every employee of the companies they work in."""
+        return self._has_any_group('hr.group_hr_manager', 'base.group_system')
+
+    def _team(self):
+        if self._sees_all_staff():
+            return self.env['hr.employee'].sudo().search(
+                [('company_id', 'in', self.env.companies.ids)], order='company_id, name', limit=MAX_ROWS)
+        return self._subordinates()
+
+    def _scope(self, args):
+        """'me' or 'team'. An administrator who is not an employee has no "me": they mean the staff."""
+        if args.get('scope') == 'team' or (not self._me() and self._sees_all_staff()):
+            return 'team'
+        return 'me'
+
+    def _in_company(self, employees, name):
+        """Only the employees of one company (and its branches), chosen among the companies of ``employees``."""
+        if not employees or not isinstance(name, str) or not name.strip():
+            return employees
+        companies = employees.sudo().mapped('company_id')
+        companies |= companies.mapped('parent_ids')
+        company = self._pick('company', name[:200], companies, lambda c: [c.name], lambda c: c.name)
+        return employees.filtered(lambda e: company in e.company_id.parent_ids | e.company_id)
 
     def _attendance_employees(self, scope):
-        """(employees, note). 'team' = whose attendance this user manages in Odoo (or all for an officer)."""
+        """(employees, note). 'team' = the people below this user, plus those whose attendance they manage (or all for an officer)."""
         if scope == 'me':
             return self._my_employee_required(), None
         Employee = self.env['hr.employee'].sudo()
         if self._has_any_group('hr_attendance.group_hr_attendance_officer', 'hr_attendance.group_hr_attendance_manager'):
             employees = Employee.search([('company_id', 'in', self.env.companies.ids)], limit=MAX_ROWS)
-        elif 'attendance_manager_id' in Employee._fields:
-            employees = Employee.search([('attendance_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
         else:
-            employees = Employee.browse()
+            employees = self._team()
+            if 'attendance_manager_id' in Employee._fields:
+                employees |= Employee.search([('attendance_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
         return employees, None if employees else 'not_attendance_manager'
 
     def _leave_employees(self, scope):
@@ -190,7 +221,7 @@ class ToomeAssistant(models.AbstractModel):
         employees = Employee.browse()
         if 'leave_manager_id' in Employee._fields:
             employees = Employee.search([('leave_manager_id', '=', self.env.uid)], limit=MAX_ROWS)
-        hidden = len(self._subordinates() - employees)
+        hidden = len(self._team() - employees)
         return employees, hidden, None if employees else 'not_leave_approver'
 
     @staticmethod
@@ -203,6 +234,7 @@ class ToomeAssistant(models.AbstractModel):
     def _leave_row(self, lv):
         return {
             'employee': lv.employee_id.sudo().name,
+            'company': lv.employee_id.sudo().company_id.name,
             'type': lv.holiday_status_id.name,
             'from': lv.request_date_from.isoformat() if lv.request_date_from else None,
             'to': lv.request_date_to.isoformat() if lv.request_date_to else None,
@@ -234,27 +266,27 @@ class ToomeAssistant(models.AbstractModel):
     def _a_attendance_today(self, args):
         """Today's attendance: 'me' (default) or 'team'.
 
-        'team' = the employees whose attendance this user manages in Odoo
-        (Attendance manager field, or every employee for an attendance officer).
-        The attendance records themselves are read as this user.
+        'team' = see ``_attendance_employees``; only those employees' records are read.
         """
         if 'hr.attendance' not in self.env:
             raise UserError(_('The Attendances app is not installed.'))
-        scope = 'team' if args.get('scope') == 'team' else 'me'
+        scope = self._scope(args)
         tz = self._tz()
         start, end = self._day_range(tz, fields.Date.context_today(self))
         employees, note = self._attendance_employees(scope)
+        employees = self._in_company(employees, args.get('company'))
         if note:
             return {'scope': scope, 'date': str(fields.Date.context_today(self)), 'employees': [],
                     'counts': {'present': 0, 'absent': 0, 'on_leave': 0}, 'note': note}
 
-        # read as the user: Odoo's rules decide; no model access at all raises AccessError
-        atts = self.env['hr.attendance'].search(
+        # me: read as the user, Odoo's rules decide. team: the employees above are the limit.
+        team = scope == 'team'
+        atts = self.env['hr.attendance'].sudo(team).search(
             [('employee_id', 'in', employees.ids), ('check_in', '>=', start), ('check_in', '<', end)], order='check_in')
         leaves = self.env['hr.leave'].browse() if 'hr.leave' in self.env else None
         if leaves is not None:
             try:
-                leaves = self.env['hr.leave'].search([
+                leaves = leaves.sudo(team).search([
                     ('employee_id', 'in', employees.ids), ('state', '=', 'validate'),
                     ('date_from', '<', end), ('date_to', '>', start)])
             except AccessError:
@@ -275,6 +307,7 @@ class ToomeAssistant(models.AbstractModel):
             rows.append({
                 'name': emp.name,
                 'job': emp.job_title or '',
+                'company': emp.company_id.name,
                 'status': status,
                 'check_in': self._local(tz, mine[0].check_in) if mine else None,
                 'check_out': self._local(tz, last.check_out) if mine and last.check_out else None,
@@ -289,22 +322,24 @@ class ToomeAssistant(models.AbstractModel):
         """Days present and worked hours per employee: 'week' (last 7 days) or 'month' (this month so far)."""
         if 'hr.attendance' not in self.env:
             raise UserError(_('The Attendances app is not installed.'))
-        scope = 'team' if args.get('scope') == 'team' else 'me'
+        scope = self._scope(args)
         tz = self._tz()
         today = fields.Date.context_today(self)
         first = today.replace(day=1) if args.get('period') == 'month' else today - timedelta(days=6)
         employees, note = self._attendance_employees(scope)
+        employees = self._in_company(employees, args.get('company'))
         if note:
             return {'scope': scope, 'from': str(first), 'to': str(today), 'employees': [], 'note': note}
         start, _end = self._day_range(tz, first)
         _start, end = self._day_range(tz, today)
-        atts = self.env['hr.attendance'].search(
+        atts = self.env['hr.attendance'].sudo(scope == 'team').search(
             [('employee_id', 'in', employees.ids), ('check_in', '>=', start), ('check_in', '<', end)], order='check_in')
         rows = []
         for emp in employees:
             mine = atts.filtered(lambda a: a.employee_id == emp)
             rows.append({
                 'name': emp.name,
+                'company': emp.company_id.name,
                 'days': len({pytz.utc.localize(a.check_in).astimezone(tz).date() for a in mine}),
                 'hours': round(sum(mine.mapped('worked_hours')), 1),
             })
@@ -315,13 +350,14 @@ class ToomeAssistant(models.AbstractModel):
         """Approved and waiting time off that overlaps a date range (default: today + 6 days)."""
         if 'hr.leave' not in self.env:
             raise UserError(_('The Time Off app is not installed.'))
-        scope = 'team' if args.get('scope') == 'team' else 'me'
+        scope = self._scope(args)
         today = fields.Date.context_today(self)
         first = self._parse_day(args.get('date_from'), today)
         last = self._parse_day(args.get('date_to'), first + timedelta(days=6) if args.get('date_from') is None else first)
         if last < first or (last - first).days > MAX_DAYS:
             raise UserError(_('Choose a period of up to %s days.', MAX_DAYS))
         employees, hidden, note = self._leave_employees(scope)
+        employees = self._in_company(employees, args.get('company'))
         if note:
             return {'scope': scope, 'from': str(first), 'to': str(last), 'leaves': [], 'hidden': hidden, 'note': note}
         leaves = self.env['hr.leave'].search([
@@ -370,7 +406,10 @@ class ToomeAssistant(models.AbstractModel):
         return Leave.search(domain, order='request_date_from', limit=MAX_TASKS), None
 
     def _a_tasks_list(self, args):
-        """My open tasks, or my team's ('team' = people below me). filter: open | overdue | today."""
+        """My open tasks, or my team's ('team' = people below me, or all staff for an administrator).
+
+        filter: open | overdue | today. The tasks themselves are read as this user.
+        """
         if 'project.task' not in self.env:
             raise UserError(_('The Project app is not installed.'))
         scope = 'team' if args.get('scope') == 'team' else 'me'
@@ -378,7 +417,7 @@ class ToomeAssistant(models.AbstractModel):
         if scope == 'me':
             users = self.env.user
         else:
-            team = self._subordinates()
+            team = self._in_company(self._team(), args.get('company'))
             users = team.mapped('user_id')
             if not users:
                 return {'scope': scope, 'filter': flt, 'tasks': [], 'total': 0, 'note': 'team_no_users' if team else 'no_team'}
@@ -406,3 +445,34 @@ class ToomeAssistant(models.AbstractModel):
             'deadline': pytz.utc.localize(t.date_deadline).astimezone(tz).strftime('%Y-%m-%d %H:%M') if t.date_deadline else None,
             'overdue': bool(t.date_deadline and t.date_deadline < now),
         } for t in tasks]}
+
+    def _a_day_report(self, args):
+        """One day for me or my team: attendance, approved time off, open / overdue / newly assigned tasks.
+
+        Same data as the daily WhatsApp cards (default: yesterday). Mobile numbers are left out, and a
+        person's private to-dos are never part of a team report.
+        """
+        scope = self._scope(args)
+        today = fields.Date.context_today(self)
+        day = self._parse_day(args.get('date'), today - timedelta(days=1))
+        if day > today:
+            raise UserError(_('Choose a day that is not in the future.'))
+        employees = self._team() if scope == 'team' else self._my_employee_required()
+        out = {'scope': scope, 'date': str(day), 'companies': [], 'employees': []}
+        if not employees:
+            return dict(out, note='no_team')
+        employees = self._in_company(employees, args.get('company'))
+        data = self.env['toome.link'].sudo().daily_report(day, employees=employees)
+        bosses = {e.id for e in employees if not e.parent_id and e.child_ids}
+        for row in data['employees']:
+            row.pop('mobile', None)
+            busy = row['first_check_in'] or row['tasks'] or row['on_leave']
+            if scope == 'team':
+                if row['id'] in bosses and not busy:
+                    continue  # only manages people: no attendance or tasks of their own
+                for key in ('tasks', 'new_tasks', 'open_tasks'):
+                    row[key] = [t for t in row.get(key, []) if not t['private']]
+                counts = row.get('team_counts') or {}
+                row.update(open_total=counts.get('open', 0), overdue_total=counts.get('overdue', 0), new_total=counts.get('new', 0))
+            out['employees'].append(row)
+        return dict(out, companies=data['companies'], modules=data['modules'])

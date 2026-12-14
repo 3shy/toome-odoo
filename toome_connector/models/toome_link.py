@@ -25,6 +25,7 @@ DEFAULT_TOOME_URL = 'https://toome.cloud'
 STATE_TTL_MINUTES = 15
 MIN_TOKEN_LEN = 32
 MAX_TASKS = 20
+CLOSED_TASK_STATES = ('1_done', '1_canceled')
 
 
 def _sha(value):
@@ -139,9 +140,9 @@ class ToomeLink(models.AbstractModel):
             'odoo_version': release.version,
             'db': self.env.cr.dbname,
             'modules': self.installed(),
-            'companies': [{'id': c.id, 'name': c.name, 'has_logo': bool(c.logo)} for c in companies],
+            'companies': [self._company_payload(c) for c in companies],
             'employees': self.env['hr.employee'].sudo().search_count([]),
-            'features': ['task_events'],
+            'features': ['task_events', 'open_tasks', 'company_tree'],
             'assistant': {
                 'enabled': self.env['toome.assistant'].enabled(),
                 'actions': self.env['toome.assistant'].catalog(),
@@ -170,12 +171,43 @@ class ToomeLink(models.AbstractModel):
         return pytz.utc.localize(dt).astimezone(tz).strftime('%Y-%m-%d %H:%M')
 
     @api.model
-    def daily_report(self, day, company_id=None):
-        """Everything Toome needs to draw one card per employee for `day` (a date)."""
+    def _company_payload(self, company):
+        return {'id': company.id, 'name': company.name, 'has_logo': bool(company.logo),
+                'parent_id': company.parent_id.id or None}
+
+    @api.model
+    def _open_tasks(self, users, lo, hi):
+        """({user id: open tasks, earliest deadline first}, {user id: [(task id, when it was assigned)]})."""
+        opened, assigned = {}, {}
+        tasks = self.env['project.task'].sudo().search(
+            [('user_ids', 'in', users.ids), ('state', 'not in', CLOSED_TASK_STATES)],
+            order='date_deadline asc, priority desc, id desc')
+        for t in tasks:
+            for u in t.user_ids:
+                opened.setdefault(u.id, []).append(t)
+                # covers tasks assigned before this module kept its own record
+                if t.date_assign and lo <= t.date_assign < hi and t.create_uid != u:
+                    assigned.setdefault(u.id, []).append((t.id, t.date_assign))
+        for ev in self.env['toome.event'].sudo().search([
+            ('kind', '=', 'task_assigned'), ('user_id', 'in', users.ids),
+            ('create_date', '>=', lo), ('create_date', '<', hi),
+        ]):
+            assigned.setdefault(ev.user_id.id, []).append((ev.task_id, ev.create_date))
+        return opened, assigned
+
+    @api.model
+    def daily_report(self, day, company_id=None, employees=None):
+        """Everything Toome needs to draw one card per employee for `day` (a date).
+
+        ``employees``: only these (the assistant's report on request); otherwise everyone, or one company.
+        """
         mods = self.installed()
         Emp = self.env['hr.employee'].sudo()
-        domain = [('company_id', '=', int(company_id))] if company_id else []
-        employees = Emp.search(domain, order='name')
+        if employees is None:
+            domain = [('company_id', '=', int(company_id))] if company_id else []
+            employees = Emp.search(domain, order='name')
+        else:
+            employees = employees.sudo()
 
         # Widest UTC window over all employee timezones, then exact filtering per employee.
         tzs = {e.id: self._tz_for(e) for e in employees}
@@ -222,6 +254,10 @@ class ToomeLink(models.AbstractModel):
                     for u in t.user_ids.ids:
                         tasks.setdefault(u, []).append(t)
 
+        opened, assigned = {}, {}
+        if mods['project'] and employees.mapped('user_id'):
+            opened, assigned = self._open_tasks(employees.mapped('user_id'), lo, hi)
+
         out = []
         for e in employees:
             tz, (start, end) = tzs[e.id], ranges[e.id]
@@ -232,6 +268,9 @@ class ToomeLink(models.AbstractModel):
                 [t for t in tasks.get(e.user_id.id, []) if self._task_on_day(t, start, end)] if e.user_id else [],
                 off.get(e.id),
             ))
+            if mods['project']:
+                new_ids = {tid for tid, at in assigned.get(e.user_id.id, []) if start <= at < end}
+                out[-1].update(self._open_payload(opened.get(e.user_id.id, []), new_ids, tz))
 
         # Managers of the listed employees (may sit in another company when a company filter is used).
         managers = employees.mapped('parent_id')
@@ -239,7 +278,7 @@ class ToomeLink(models.AbstractModel):
         return {
             'date': day.isoformat(),
             'modules': mods,
-            'companies': [{'id': c.id, 'name': c.name, 'has_logo': bool(c.logo)} for c in companies.values()],
+            'companies': [self._company_payload(c) for c in companies.values()],
             'employees': out,
             'managers': [{
                 'id': m.id,
@@ -258,6 +297,39 @@ class ToomeLink(models.AbstractModel):
         return False
 
     @api.model
+    def _task_payload(self, t, tz):
+        return {
+            'id': t.id,
+            'name': t.name,
+            'project': t.project_id.name if t.project_id else None,
+            'stage': t.stage_id.name if t.stage_id else None,
+            'deadline': self._local(tz, t.date_deadline) if t.date_deadline else None,
+            'overdue': bool(t.date_deadline and t.date_deadline < fields.Datetime.now() and t.state not in CLOSED_TASK_STATES),
+            'done': t.state == '1_done',
+            # a task without a project is a personal to-do: shown to its owner only, never to the manager
+            'private': not t.project_id,
+        }
+
+    @api.model
+    def _open_payload(self, tasks, new_ids, tz):
+        """Open tasks as they are now; `new_tasks` = the ones assigned during the report's day."""
+        rows = [self._task_payload(t, tz) for t in tasks]
+        new = [r for r in rows if r['id'] in new_ids]
+        shared = [r for r in rows if not r['private']]
+        return {
+            'new_tasks': new[:MAX_TASKS],
+            'new_total': len(new),
+            'open_tasks': rows[:MAX_TASKS],
+            'open_total': len(rows),
+            'overdue_total': sum(r['overdue'] for r in rows),
+            'team_counts': {
+                'open': len(shared),
+                'overdue': sum(r['overdue'] for r in shared),
+                'new': sum(r['id'] in new_ids for r in shared),
+            },
+        }
+
+    @api.model
     def _employee_payload(self, e, tz, start, end, atts, lvs, tks, off=None):
         check_ins = [a.check_in for a in atts if a.check_in]
         check_outs = [a.check_out for a in atts if a.check_out]
@@ -273,13 +345,7 @@ class ToomeLink(models.AbstractModel):
             'timezone': tz.zone,
             'first_check_in': self._local(tz, min(check_ins)) if check_ins else None,
             'last_check_out': self._local(tz, max(check_outs)) if check_outs else None,
-            'tasks': [{
-                'id': t.id,
-                'name': t.name,
-                'project': t.project_id.name if t.project_id else None,
-                'stage': t.stage_id.name if t.stage_id else None,
-                'deadline': self._local(tz, t.date_deadline) if t.date_deadline else None,
-            } for t in tks[:MAX_TASKS]],
+            'tasks': [self._task_payload(t, tz) for t in tks[:MAX_TASKS]],
             'approved_leaves': [{
                 'id': lv.id,
                 'type': lv.holiday_status_id.name if lv.holiday_status_id else None,
