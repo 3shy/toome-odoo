@@ -27,7 +27,7 @@ One-click connection between Odoo and Toome (toome.cloud).
   time off and approve it. It acts as your own Odoo user with your own rights, changes one record
   at a time, only after you confirm, and never deletes. An administrator can pause it in Settings.
 """,
-    'version': '18.0.1.7.1',
+    'version': '18.0.1.7.2',
     'category': 'Human Resources',
     'author': 'Toome',
     'website': 'https://toome.cloud',
