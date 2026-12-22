@@ -44,8 +44,10 @@ class TestToomeDayReport(TransactionCase):
     def _names(self, res):
         return sorted(e['name'] for e in res['employees'])
 
-    def _today(self):
-        return str(fields.Date.context_today(self.env.user))
+    def _today(self, user):
+        # the asking user's today: the action refuses a day in the future, and near midnight
+        # the test runner's timezone can already be on the next day
+        return str(fields.Date.context_today(user))
 
     # ------------------------------------------------------------------ scope
     def test_manager_gets_only_their_people(self):
@@ -96,13 +98,13 @@ class TestToomeDayReport(TransactionCase):
         late.date_assign = now - timedelta(days=40)
         late.write({'user_ids': [(6, 0, self.u_a.ids)]})
 
-        mine = self._ask('tr.a', scope='me', date=self._today())['employees'][0]
+        mine = self._ask('tr.a', scope='me', date=self._today(self.u_a))['employees'][0]
         self.assertEqual([t['name'] for t in mine['new_tasks']], ['TR late'], 'reassigned today; own to-do is not "assigned"')
         self.assertEqual([t['name'] for t in mine['open_tasks']], ['TR late', 'TR private'], 'earliest deadline first, closed left out')
         self.assertEqual((mine['open_total'], mine['overdue_total']), (2, 2))
         self.assertIn('TR closed', [t['name'] for t in mine['tasks'] if t['done']])
 
-        team = {e['name']: e for e in self._ask('tr.boss', scope='team', date=self._today())['employees']}
+        team = {e['name']: e for e in self._ask('tr.boss', scope='team', date=self._today(self.u_boss))['employees']}
         self.assertEqual([t['name'] for t in team['TR A']['open_tasks']], ['TR late'], 'private to-do hidden from the manager')
         self.assertNotIn(todo.id, [t['id'] for t in team['TR A']['tasks']])
         self.assertEqual((team['TR A']['open_total'], team['TR A']['overdue_total'], team['TR A']['new_total']), (1, 1, 1))
