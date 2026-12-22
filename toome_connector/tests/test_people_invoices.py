@@ -49,6 +49,19 @@ class TestToomePeopleInvoices(TransactionCase):
         self.assertIn('account', info['modules'])
         self.assertIn('invoice_create', info['assistant']['actions'])
 
+    def test_people_in_another_company(self):
+        """A user and their employee in a branch company still come with their manager and team."""
+        c2 = self.env['res.company'].create({'name': 'TMP Branch'})
+        u = self.env['res.users'].create({'name': 'TMP Branch User', 'login': 'tmp.branch@example.com',
+                                          'company_id': c2.id, 'company_ids': [(6, 0, c2.ids)]})
+        emp = self.env['hr.employee'].create({'name': 'TMP Branch Emp', 'company_id': c2.id, 'user_id': u.id,
+                                              'parent_id': self.e_boss.id})
+        self.env['hr.employee'].create({'name': 'TMP Branch Helper', 'company_id': c2.id, 'parent_id': emp.id})
+        rows = {r['login']: r for r in self.link.with_company(self.env.ref('base.main_company')).people()['people']}
+        row = rows['tmp.branch@example.com']
+        self.assertEqual((row['employee_id'], row['manager'], row['reports'], row['company']),
+                         (emp.id, 'TMP Boss', 1, 'TMP Branch'))
+
     # ------------------------------------------------------------ period lists
     def test_attendance_days(self):
         if 'hr.attendance' not in self.env:
