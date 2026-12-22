@@ -7,6 +7,7 @@
 /toome/v1/company/<id>/logo   company logo bytes (cached by Toome)
 /toome/v1/task_events     waiting task messages (assigned / due / done / comment); Toome confirms what it took
 /toome/v1/x/<action>      assistant: one action from a fixed list, run as the asking person's Odoo user
+/toome/v1/people          internal users (name, login, work contact, manager, tags, access names): welcome messages and roles
 
 Databases: public routes resolve the database by Odoo's dbfilter (or the only
 database). With several databases, run Odoo with a dbfilter per hostname.
@@ -102,6 +103,16 @@ class ToomeController(http.Controller):
         kinds = [k for k in body.get('kinds') or [] if isinstance(k, str)]
         ack = [i for i in body.get('ack') or [] if type(i) is int][:500]
         return _json({'ok': True, **request.env['toome.event'].sudo().collect(kinds, ack)})
+
+    @http.route('/toome/v1/people', type='http', auth='public', methods=['GET'], csrf=False, save_session=False)
+    def people(self, since=None, catalog=None, **kw):
+        if not self._authorized():
+            return _json({'ok': False, 'error': 'unauthorized'}, 401)
+        try:
+            when = datetime.strptime(since, '%Y-%m-%d %H:%M:%S') if since else None
+        except ValueError:
+            return _json({'ok': False, 'error': 'bad_date'}, 400)
+        return _json({'ok': True, **request.env['toome.link'].sudo().people(since=when, catalog=catalog == '1')})
 
     @http.route('/toome/v1/x/<string:action>', type='http', auth='public', methods=['POST'], csrf=False, save_session=False)
     def assistant_action(self, action, **kw):
